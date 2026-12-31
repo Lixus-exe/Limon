@@ -259,9 +259,18 @@ const SB_URL="https://upibukeqyoyoalufgiwo.supabase.co",SB_KEY="sb_publishable_7
 const verified=["Yayıncı Demo"];
 // Ses, kamera, DM ve arama telefondan telefona gider. Farklı ağlarda / mobil veride bağlanmazsa
 // bir TURN servisi aç ve bilgilerini buraya yaz: {urls:"turn:...",username:"...",credential:"..."}
-// metered.ca TURN bilgileri
-const TURN_USER="dd526666279f3942ecd9e112",TURN_PASS="T6OoKSECpOv9bzxx";
-const TURN=[{urls:"stun:stun.relay.metered.ca:80"},...["turn:global.relay.metered.ca:80","turn:global.relay.metered.ca:80?transport=tcp","turn:global.relay.metered.ca:443","turns:global.relay.metered.ca:443?transport=tcp"].map(urls=>({urls,username:TURN_USER,credential:TURN_PASS}))];
+// TURN bilgileri kodda durmaz: Supabase'deki "turn" fonksiyonu sadece giriş yapana verir (sırlar: TURN_USER, TURN_PASS)
+const TURN=[];
+let turnBusy=null;
+function loadTurn(){
+  if(TURN.length||!cSess)return Promise.resolve();
+  if(!turnBusy){
+    const get_=cFresh().then(()=>fetch(SB_URL+"/functions/v1/turn",{headers:{apikey:SB_KEY,Authorization:"Bearer "+cSess.at}})).then(r=>r.ok?r.json():[]).then(l=>{if(!TURN.length&&Array.isArray(l)&&l.length)TURN.push({urls:"stun:stun.relay.metered.ca:80"},...l)}).catch(e=>console.warn(e));
+    // fonksiyon geç cevap verirse uygulama beklemesin
+    turnBusy=Promise.race([get_,new Promise(ok=>setTimeout(ok,4000))]).finally(()=>turnBusy=null);
+  }
+  return turnBusy;
+}
 const newPeer=id=>TURN.length?new Peer(id,{config:{iceServers:[{urls:"stun:stun.l.google.com:19302"},...TURN]}}):new Peer(id);
 if(!Array.isArray(me.servers)){
   me.servers=(me.rooms||[]).map(r=>({n:r.n,img:r.img,ban:r.ban,ch:[{n:r.n,t:r.t}]}));delete me.rooms;
@@ -387,7 +396,7 @@ const mine=()=>({id:me.uid,name:me.name,photo:me.photo,bg:me.bg,banner:me.banner
 const isBday=u=>{const d=new Date();return u.bday===String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")};
 const low=v=>String(v).trim().toLocaleLowerCase("tr");
 // Sunucu üyeleri, seste kim var ve sohbet Supabase Realtime üzerinden gider
-const db=window.supabase?window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"limon_rt"}}):null;
+const db=window.supabase?window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"limon_rt"},accessToken:async()=>{try{if(!cSess)return null;await cFresh();return cSess&&cSess.at}catch(e){return null}}}):null;
 const nets=new Map();
 const newId=()=>Math.random().toString(36).slice(2,12);
 const msgKey=()=>"limon_msg_"+me.uid;
@@ -414,7 +423,7 @@ const myState=k=>inRoom&&netKey(inRoom)===k?{v:chOf(inRoom),pid:myPid}:{v:"",pid
 function net(k){
   if(nets.has(k))return nets.get(k);
   if(!db||!me.joined)return null;
-  const ch=db.channel("limon:"+k,{config:{presence:{key:me.uid},broadcast:{self:false}}});
+  const ch=db.channel("limon:"+k,{config:{private:true,presence:{key:me.uid},broadcast:{self:false}}});
   const x={k,ch,ready:false,who:{},sig:""};nets.set(k,x);
   const live_=()=>nets.get(k)===x;
   ch.on("presence",{event:"sync"},()=>{if(!live_())return;
@@ -438,9 +447,9 @@ function net(k){
   ch.on("broadcast",{event:"msg"},({payload:d})=>{const v=svOf(k);if(!live_()||!v||!d)return;
     const r=v.n+"/"+String(d.ch).slice(0,24),m=[String(d.n).slice(0,18),clip(d.t),String(d.u||"").slice(0,12),String(d.id||newId()).slice(0,20),Number(d.ts)||Date.now()];
     if(keep(r,m)&&screen==="chat"&&live&&live.r===r)live.show(m)});
-  ch.subscribe(st=>{if(!live_())return;x.ready=st==="SUBSCRIBED";
+  db.realtime.setAuth().then(()=>{if(live_())ch.subscribe(st=>{if(!live_())return;x.ready=st==="SUBSCRIBED";
     if(x.ready){ch.track(myState(k));say(x,"profile",mine());say(x,"hello",{})}
-    if(screen==="chat"&&live&&netKey(live.r)===k&&!live.r.startsWith("dm/"))live.status(x.ready?"Bağlı":"Yeniden bağlanıyor")});
+    if(screen==="chat"&&live&&netKey(live.r)===k&&!live.r.startsWith("dm/"))live.status(x.ready?"Bağlı":"Yeniden bağlanıyor")})}).catch(e=>console.warn(e));
   return x;
 }
 function netDrop(k){const x=nets.get(k);if(!x)return;nets.delete(k);db.removeChannel(x.ch)}
@@ -1090,7 +1099,7 @@ async function join(r){
   if(inRoom===r)return;
   leave();const n=gen;inRoom=r;muted=deaf=false;note="Mikrofon izni bekleniyor…";draw();
   ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
-  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:me.noise!==false,autoGainControl:true}});
+  try{await loadTurn();if(n!==gen)return;const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:me.noise!==false,autoGainControl:true}});
     if(n!==gen){st.getTracks().forEach(t=>t.stop());return}
     stream=st;watch("ben",st);note="Sorunsuz bir şekilde bağlanılıyor…";draw();start(n);
   }catch(e){if(n===gen){note="Mikrofon açılamadı";draw()}}
@@ -1216,7 +1225,7 @@ function welcome(){
   const mail=field("E-posta","email","email"),pass=field("Şifre","password","current-password"),msg=el("small",""),live=SB_URL&&SB_KEY;
   let busy=false;
   const run=async fn=>{if(busy)return;busy=true;msg.textContent="";try{await fn()}catch(e){msg.textContent=e.message}busy=false};
-  const enter=()=>{me.joined=true;d.remove();inbox();go("rooms")};
+  const enter=()=>{me.joined=true;d.remove();loadTurn().then(()=>{if(me.joined)inbox()});go("rooms")};
   // Takma ad yalnızca ilk girişte, hesap açıldıktan sonra sorulur
   const askName=()=>{
     const name=field("Takma adın"),m=el("small","");name.maxLength=18;
@@ -1612,7 +1621,7 @@ function music(){
 setTimeout(async()=>{await loadStories();draw()},2500);setInterval(loadStories,30000);
 const needLogin=location.hash.includes("type=recovery")||!me.joined||(SB_URL&&(!me.email||!cSess));
 home();if(needLogin)welcome();if(me.anim!==false)splash();
-if(!needLogin)cSync().then(()=>{if(me.joined){inbox();netAll();draw()}});
+if(!needLogin)cSync().then(loadTurn).then(()=>{if(me.joined){inbox();netAll();draw()}});
 setInterval(()=>{if(me.joined){cSync();pull()}},4000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)pull()});
 const keepMe=()=>{try{localStorage.setItem("limon",JSON.stringify(me))}catch(e){}};setInterval(keepMe,1000);addEventListener("pagehide",keepMe);
