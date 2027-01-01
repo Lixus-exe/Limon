@@ -1,0 +1,30 @@
+{
+ "name": "Limon",
+ "short_name": "Limon",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#0c0d10",
+ "theme_color": "#0c0d10",
+ "id": "./",
+ "icons": [
+  {
+   "src": "limon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "limon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "limon-maske-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
